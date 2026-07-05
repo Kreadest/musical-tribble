@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sfondo Audio-Reattivo</title>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #020205;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        canvas {
+            display: block;
+        }
+        /* Stile per l'overlay di attivazione audio */
+        #startOverlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(2, 2, 5, 0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            z-index: 10;
+            transition: opacity 0.5s;
+        }
+        button {
+            padding: 15px 30px;
+            font-size: 18px;
+            background: linear-gradient(45deg, #ff00cc, #3333ff);
+            border: none;
+            border-radius: 30px;
+            color: white;
+            cursor: pointer;
+            box-shadow: 0 4px 15px rgba(255, 0, 204, 0.4);
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        button:hover {
+            transform: scale(1.05);
+            box-shadow: 0 6px 20px rgba(255, 0, 204, 0.6);
+        }
+        p {
+            margin-top: 20px;
+            font-size: 14px;
+            color: #aaa;
+            text-align: center;
+            max-width: 400px;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Overlay per richiedere i permessi del microfono -->
+    <div id="startOverlay">
+        <button id="startBtn">Avvia Reattività Audio</button>
+        <p>Consenti l'accesso al microfono per far reagire lo sfondo alla musica riprodotta nel tuo ambiente.</p>
+    </div>
+
+    <canvas id="audioCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('audioCanvas');
+        const ctx = canvas.getContext('2d', { alpha: false });
+        let width, height;
+
+        // Variabili Audio
+        let audioContext, analyser, dataArray;
+        let isAudioActive = false;
+
+        function init() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', init);
+        init();
+
+        // Classe per le particelle fluttuanti (Orbi luminosi)
+        class OrbeLuminoso {
+            constructor() {
+                this.reset(true);
+            }
+
+            reset(randomPos = false) {
+                this.x = randomPos ? Math.random() * width : width / 2;
+                this.y = randomPos ? Math.random() * height : height / 2;
+                this.baseVx = (Math.random() - 0.5) * 2;
+                this.baseVy = (Math.random() - 0.5) * 2;
+                this.vx = this.baseVx;
+                this.vy = this.baseVy;
+                this.baseRaggio = Math.random() * 40 + 20;
+                this.raggio = this.baseRaggio;
+                
+                // Colore casuale
+                this.hue = Math.random() * 360;
+                this.luce = 50; // Luminosità
+
+                // Assegna una frequenza casuale da ascoltare (indice dell'array audio)
+                // Usiamo un range da 0 a 64 (frequenze basse e medie principalmente)
+                this.freqIndex = Math.floor(Math.random() * 64);
+            }
+
+            aggiorna(audioData, volumeTotale) {
+                let reazioneFrequenza = 0;
+                
+                if (isAudioActive && audioData) {
+                    // La particella reagisce alla sua frequenza specifica
+                    reazioneFrequenza = audioData[this.freqIndex];
+                    
+                    // Se la frequenza batte forte, cambia leggermente colore e aumenta velocità
+                    if (reazioneFrequenza > 200) {
+                        this.hue = (this.hue + 2) % 360;
+                        this.vx += (Math.random() - 0.5) * 0.5;
+                        this.vy += (Math.random() - 0.5) * 0.5;
+                    }
+
+                    // Il volume totale influenza la grandezza extra
+                    this.raggio = this.baseRaggio + (reazioneFrequenza * 0.8) + (volumeTotale * 0.2);
+                    this.luce = 50 + (reazioneFrequenza / 255) * 50; // Diventa più luminosa
+                } else {
+                    // Fluttuazione lenta se non c'è audio
+                    this.raggio = this.baseRaggio + Math.sin(Date.now() * 0.002 + this.freqIndex) * 10;
+                    this.vx += (Math.random() - 0.5) * 0.05;
+                    this.vy += (Math.random() - 0.5) * 0.05;
+                }
+
+                // Limita la velocità massima (che aumenta col volume generale)
+                const maxSpeed = isAudioActive ? 2 + (volumeTotale / 20) : 1.5;
+                if (this.vx > maxSpeed) this.vx = maxSpeed;
+                if (this.vx < -maxSpeed) this.vx = -maxSpeed;
+                if (this.vy > maxSpeed) this.vy = maxSpeed;
+                if (this.vy < -maxSpeed) this.vy = -maxSpeed;
+
+                // Movimento
+                this.x += this.vx;
+                this.y += this.vy;
+
+                // Rimbalzo sui bordi morbido
+                if (this.x < -this.raggio) this.x = width + this.raggio;
+                if (this.x > width + this.raggio) this.x = -this.raggio;
+                if (this.y < -this.raggio) this.y = height + this.raggio;
+                if (this.y > height + this.raggio) this.y = -this.raggio;
+            }
+
+            disegna() {
+                // Creazione del bagliore (Gradiente radiale)
+                const grad = ctx.createRadialGradient(this.x, this.y, 0, this.x, this.y, this.raggio);
+                grad.addColorStop(0, `hsla(${this.hue}, 100%, ${this.luce}%, 0.8)`);
+                grad.addColorStop(0.2, `hsla(${this.hue}, 100%, ${this.luce}%, 0.4)`);
+                grad.addColorStop(1, 'transparent');
+
+                ctx.fillStyle = grad;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.raggio, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        // Creazione dello sciame di orbi
+        const orbi = [];
+        const numOrbi = 45; // Numero di sfere colorate
+        for (let i = 0; i < numOrbi; i++) {
+            orbi.push(new OrbeLuminoso());
+        }
+
+        // Setup dell'Audio Web API tramite microfono
+        async function setupAudio() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+                
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                analyser = audioContext.createAnalyser();
+                
+                const source = audioContext.createMediaStreamSource(stream);
+                source.connect(analyser);
+                
+                // fftSize determina il numero di bande di frequenza
+                analyser.fftSize = 256; 
+                const bufferLength = analyser.frequencyBinCount; // 128
+                dataArray = new Uint8Array(bufferLength);
+                
+                isAudioActive = true;
+
+                // Nascondi overlay
+                const overlay = document.getElementById('startOverlay');
+                overlay.style.opacity = '0';
+                setTimeout(() => overlay.style.display = 'none', 500);
+
+            } catch (err) {
+                console.error("Errore nell'accesso al microfono:", err);
+                alert("Per far reagire lo sfondo alla musica, è necessario consentire l'accesso al microfono.");
+            }
+        }
+
+        document.getElementById('startBtn').addEventListener('click', setupAudio);
+
+        // Loop di Animazione
+        function animate() {
+            // Effetto scia per movimenti morbidi e sfumati
+            ctx.fillStyle = 'rgba(2, 2, 5, 0.2)';
+            ctx.fillRect(0, 0, width, height);
+
+            let volumeTotale = 0;
+
+            if (isAudioActive) {
+                // Prendi i dati delle frequenze audio correnti
+                analyser.getByteFrequencyData(dataArray);
+                
+                // Calcola il volume totale sommando tutte le frequenze
+                let somma = 0;
+                for(let i = 0; i < dataArray.length; i++) {
+                    somma += dataArray[i];
+                }
+                volumeTotale = somma / dataArray.length;
+            }
+
+            // Metodo di composizione per far sommare le luci (effetto neon)
+            ctx.globalCompositeOperation = 'lighter';
+
+            // Aggiorna e disegna le sfere
+            orbi.forEach(orbe => {
+                orbe.aggiorna(dataArray, volumeTotale);
+                orbe.disegna();
+            });
+
+            // Ripristina la composizione normale per il prossimo frame del background
+            ctx.globalCompositeOperation = 'source-over';
+
+            requestAnimationFrame(animate);
+        }
+
+        animate();
+    </script>
+</body>
+</html>
